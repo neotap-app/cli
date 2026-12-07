@@ -126,19 +126,18 @@ async function uploadAsset(
       },
     },
   )
-  if (!created.uploadUrl) {
-    throw new CliError("Asset upload URL is missing.", { code: "AssetUploadUnavailable" })
-  }
-  const response = await fetch(created.uploadUrl, {
-    method: "PUT",
-    headers: created.requiredHeaders,
-    body: asset.body,
-  })
-  if (!response.ok) {
-    throw new CliError(
-      `Asset upload failed: HTTP ${response.status} ${await response.text()}`,
-      { code: "AssetUploadFailed", status: response.status },
-    )
+  if (created.uploadUrl) {
+    const response = await fetch(created.uploadUrl, {
+      method: "PUT",
+      headers: created.requiredHeaders,
+      body: asset.body,
+    })
+    if (!response.ok) {
+      throw new CliError(
+        `Asset upload failed: HTTP ${response.status} ${await response.text()}`,
+        { code: "AssetUploadFailed", status: response.status },
+      )
+    }
   }
   return await client.post<{ fileId: number; url: string | null }>(
     `/openapi/studio/project/${kind}/complete-upload`,
