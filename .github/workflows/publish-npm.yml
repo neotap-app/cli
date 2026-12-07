@@ -28,7 +28,10 @@ jobs:
           registry-url: https://registry.npmjs.org
 
       - name: Install dependencies
-        run: npm ci
+        env:
+          # setup-node 会用 GitHub token 写入 registry auth；公共依赖安装阶段不要带这个 token。
+          NODE_AUTH_TOKEN: ""
+        run: npm ci --no-audit --no-fund
 
       - name: Verify tag matches package version
         if: startsWith(github.ref, 'refs/tags/v')
