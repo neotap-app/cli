@@ -4,6 +4,7 @@ import { Command, CommanderError } from "commander"
 import { registerAuthCommand } from "./commands/auth.js"
 import { registerContentCommand } from "./commands/content.js"
 import { registerStudioProjectInteractivePreviewCommand } from "./commands/interactive-preview.js"
+import { registerStudioProjectCommand } from "./commands/studio-project.js"
 import { registerModelCommand } from "./commands/model.js"
 import { registerTaskCommand } from "./commands/task.js"
 import { registerWorkflowCommand } from "./commands/workflow.js"
@@ -45,6 +46,7 @@ Examples:
 registerAuthCommand(program)
 registerContentCommand(program)
 registerStudioProjectInteractivePreviewCommand(program)
+registerStudioProjectCommand(program)
 registerModelCommand(program)
 registerWorkflowCommand(program)
 registerTaskCommand(program)
