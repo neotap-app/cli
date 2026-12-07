@@ -1,8 +1,10 @@
 import { createHash, randomUUID } from "node:crypto"
+import { execFile } from "node:child_process"
 import { createReadStream } from "node:fs"
 import { readdir, readFile, stat } from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
+import { promisify } from "node:util"
 import type { Command } from "commander"
 import { apiClient, createContext, type CliContext } from "../lib/context.js"
 import type { CommonOptions } from "../lib/env.js"
@@ -15,8 +17,15 @@ const MAX_FILE_COUNT = 1000
 const MAX_TOTAL_SIZE = 32 * 1024 * 1024
 const MAX_INDEX_SIZE = 1024 * 1024
 const UPLOAD_CONCURRENCY = 8
+const execFileAsync = promisify(execFile)
 
 type FileTuple = [path: string, sha256: string, size: number]
+
+type GitInfo = {
+  commitSha?: string
+  branch?: string
+  dirty?: boolean
+}
 
 type PreviewUploadItem = {
   path: string
@@ -49,6 +58,14 @@ type PreviewStatusResult = {
   fileCount: number
   totalSize: number
   error: string | null
+  git?: {
+    repoId?: string | null
+    branch?: string | null
+    commitSha?: string | null
+    pushed?: boolean
+    commitAt?: string | null
+    dirty?: boolean
+  }
   uploadStartedAt: string | null
   uploadExpiresAt: string | null
   deployStartedAt: string | null
@@ -138,6 +155,25 @@ async function scanProject(projectDir: string): Promise<ScannedFile[]> {
   return files
 }
 
+async function detectGitInfo(projectDir: string): Promise<GitInfo | undefined> {
+  const runGit = async (args: string[]) =>
+    (await execFileAsync("git", ["-C", projectDir, ...args], { timeout: 10_000 })).stdout.trim()
+
+  try {
+    const commitSha = await runGit(["rev-parse", "HEAD"])
+    if (!/^[a-f0-9]{40}$/.test(commitSha)) return undefined
+    const branch = (await runGit(["rev-parse", "--abbrev-ref", "HEAD"])) || "main"
+    const status = await runGit(["status", "--porcelain"])
+    return {
+      commitSha,
+      branch,
+      dirty: status.length > 0,
+    }
+  } catch {
+    return undefined
+  }
+}
+
 async function putFile(item: PreviewUploadItem, fullPath: string): Promise<void> {
   const body = await readFile(fullPath)
   const response = await fetch(item.uploadUrl, {
@@ -186,13 +222,15 @@ async function startUpload(
   previewId: number | undefined,
   uploadRequestId: string,
   files: ScannedFile[],
+  git: GitInfo | undefined,
 ): Promise<StartUploadResult> {
   return await client.post<StartUploadResult>(
-    "/openapi/interactive-preview/start-upload",
+    "/openapi/studio/project/interactive-preview/start-upload",
     {
       body: {
         ...(previewId === undefined ? {} : { previewId }),
         uploadRequestId,
+        ...(git ? { git } : {}),
         files: files.map((file) => file.tuple),
       },
     },
@@ -203,6 +241,7 @@ async function uploadPreview(
   client: ApiClient,
   previewId: number | undefined,
   files: ScannedFile[],
+  git: GitInfo | undefined,
   json: boolean,
 ): Promise<{
   previewId: number
@@ -213,7 +252,7 @@ async function uploadPreview(
   const uploadRequestId = randomUUID()
 
   let activePreviewId = previewId
-  let start = await startUpload(client, activePreviewId, uploadRequestId, files)
+  let start = await startUpload(client, activePreviewId, uploadRequestId, files, git)
   activePreviewId = start.previewId
   try {
     if (!json && start.uploads.length > 0) {
@@ -224,14 +263,14 @@ async function uploadPreview(
     if (!json) {
       process.stderr.write("Upload failed; refreshing URLs and retrying...\n")
     }
-    start = await startUpload(client, activePreviewId, uploadRequestId, files)
+    start = await startUpload(client, activePreviewId, uploadRequestId, files, git)
     await uploadItems(start.uploads, bySha)
   }
 
   let complete: CompleteUploadResult
   try {
     complete = await client.post<CompleteUploadResult>(
-      "/openapi/interactive-preview/complete-upload",
+      "/openapi/studio/project/interactive-preview/complete-upload",
       { body: { previewId: activePreviewId } },
     )
   } catch (error) {
@@ -241,10 +280,10 @@ async function uploadPreview(
     if (!json) {
       process.stderr.write("Some blobs are missing; refreshing upload URLs...\n")
     }
-    start = await startUpload(client, activePreviewId, uploadRequestId, files)
+    start = await startUpload(client, activePreviewId, uploadRequestId, files, git)
     await uploadItems(start.uploads, bySha)
     complete = await client.post<CompleteUploadResult>(
-      "/openapi/interactive-preview/complete-upload",
+      "/openapi/studio/project/interactive-preview/complete-upload",
       { body: { previewId: activePreviewId } },
     )
   }
@@ -253,7 +292,7 @@ async function uploadPreview(
 
 async function getPreviewStatus(client: ApiClient, previewId: number) {
   return await client.post<PreviewStatusResult>(
-    "/openapi/interactive-preview/get-status",
+    "/openapi/studio/project/interactive-preview/get-status",
     { body: { previewId } },
   )
 }
@@ -294,6 +333,11 @@ function printPreviewStatus(result: PreviewStatusResult): void {
   console.log(`Files: ${result.fileCount}`)
   console.log(`Size: ${result.totalSize} bytes`)
   if (result.error) console.log(`Error: ${result.error}`)
+  if (result.git?.commitSha) {
+    console.log(
+      `Commit: ${result.git.commitSha}${result.git.branch ? ` (${result.git.branch})` : ""}${result.git.pushed === false ? " [not pushed]" : ""}`,
+    )
+  }
   console.log(`Upload expires: ${result.uploadExpiresAt ?? "-"}`)
   console.log(`Deploy expires: ${result.deployExpiresAt ?? "-"}`)
   console.log(`Ready at: ${result.readyAt ?? "-"}`)
@@ -308,14 +352,18 @@ function parsePreviewId(value: string): number {
   return previewId
 }
 
-export function registerInteractivePreviewCommand(program: Command): void {
-  const interactive = program
-    .command("interactive")
-    .description("Manage Studio interactive content")
+export function registerStudioProjectInteractivePreviewCommand(program: Command): void {
+  const studio = program
+    .command("studio")
+    .description("Manage Studio projects")
 
-  const preview = interactive
-    .command("preview")
-    .description("Upload and inspect Studio interactive previews")
+  const project = studio
+    .command("project")
+    .description("Studio project operations")
+
+  const preview = project
+    .command("interactive-preview")
+    .description("Upload and inspect Studio project interactive previews")
 
   const uploadCommand = addCommonOptions(
     preview
@@ -355,10 +403,17 @@ export function registerInteractivePreviewCommand(program: Command): void {
         : undefined
       const projectDir = resolveProjectDir(context, merged.projectDir)
       const files = await scanProject(projectDir)
+      const git = await detectGitInfo(projectDir)
+      if (git?.dirty && !merged.json) {
+        process.stderr.write(
+          "Warning: git working tree is dirty; the preview will be marked as unpushed changes.\n",
+        )
+      }
       const result = await uploadPreview(
         client,
         requestedPreviewId,
         files,
+        git,
         Boolean(merged.json),
       )
       const previewId = result.previewId
@@ -403,7 +458,7 @@ export function registerInteractivePreviewCommand(program: Command): void {
       if (status) printPreviewStatus(status)
       if (!merged.wait && !result.start.unchanged) {
         console.log(
-          "Check status: neotap interactive preview status --preview-id <preview-id>",
+          "Check status: neotap studio project interactive-preview status --preview-id <preview-id>",
         )
       }
     },

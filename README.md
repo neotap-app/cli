@@ -125,21 +125,21 @@ Notes:
 - Video duration is currently optional; it can be backfilled later.
 - Use `--json` for machine-readable output.
 
-### interactive preview
+### studio project interactive-preview
 
 Studio preview workflow. `upload` creates a new preview automatically (the Studio sandbox API key is bound to the project), uploads changed files and starts deployment. Pass `--preview-id` only to retry or continue an existing preview.
 
 ```bash
 # create a preview from the current project and wait for deployment
-npx @neotap.app/cli interactive preview upload \
+npx @neotap.app/cli studio project interactive-preview upload \
   --project-dir ~/project \
   --wait
 
 # retry an existing preview
-npx @neotap.app/cli interactive preview upload --preview-id <preview-id>
+npx @neotap.app/cli studio project interactive-preview upload --preview-id <preview-id>
 
 # inspect upload / deploy status
-npx @neotap.app/cli interactive preview status --preview-id <preview-id>
+npx @neotap.app/cli studio project interactive-preview status --preview-id <preview-id>
 ```
 
 `status` returns upload/deploy state, file count, total size, error and timestamps. It does not return a preview URL.

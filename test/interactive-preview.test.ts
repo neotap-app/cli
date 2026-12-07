@@ -6,7 +6,7 @@ import os from "node:os"
 import path from "node:path"
 import { Command } from "commander"
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest"
-import { registerInteractivePreviewCommand } from "../src/commands/interactive-preview.js"
+import { registerStudioProjectInteractivePreviewCommand } from "../src/commands/interactive-preview.js"
 
 type Received = {
   method: string
@@ -52,7 +52,7 @@ beforeAll(async () => {
       res.end()
       return
     }
-    if (url.pathname === "/openapi/interactive-preview/start-upload") {
+    if (url.pathname === "/openapi/studio/project/interactive-preview/start-upload") {
       const files = (body.files as Array<[string, string, number]>).map(
         ([filePath, hash, size]) => ({
           path: filePath,
@@ -76,7 +76,7 @@ beforeAll(async () => {
       })
       return
     }
-    if (url.pathname === "/openapi/interactive-preview/complete-upload") {
+    if (url.pathname === "/openapi/studio/project/interactive-preview/complete-upload") {
       ok({
         previewId: body.previewId,
         status: "deploying",
@@ -84,7 +84,7 @@ beforeAll(async () => {
       })
       return
     }
-    if (url.pathname === "/openapi/interactive-preview/get-status") {
+    if (url.pathname === "/openapi/studio/project/interactive-preview/get-status") {
       ok({
         previewId: body.previewId,
         projectId: "333333333333333",
@@ -130,15 +130,16 @@ beforeEach(() => {
 async function run(args: string[]) {
   const program = new Command()
   program.exitOverride()
-  registerInteractivePreviewCommand(program)
+  registerStudioProjectInteractivePreviewCommand(program)
   await program.parseAsync(["node", "neotap", ...args])
 }
 
 describe("interactive preview commands", () => {
   it("scans a project, uploads changed files and completes deploy", async () => {
     await run([
-      "interactive",
-      "preview",
+      "studio",
+      "project",
+      "interactive-preview",
       "upload",
       "--preview-id",
       "111111111111111",
@@ -149,7 +150,7 @@ describe("interactive preview commands", () => {
     ])
 
     const start = received.find(
-      (item) => item.path === "/openapi/interactive-preview/start-upload",
+      (item) => item.path === "/openapi/studio/project/interactive-preview/start-upload",
     )
     expect(start?.body).toMatchObject({
       previewId: 111111111111111,
@@ -162,22 +163,23 @@ describe("interactive preview commands", () => {
 
     expect(received.filter((item) => item.method === "PUT")).toHaveLength(2)
     const complete = received.find(
-      (item) => item.path === "/openapi/interactive-preview/complete-upload",
+      (item) => item.path === "/openapi/studio/project/interactive-preview/complete-upload",
     )
     expect(complete?.body).toEqual({
       previewId: 111111111111111,
     })
     expect(
       received.some(
-        (item) => item.path === "/openapi/interactive-preview/get-status",
+        (item) => item.path === "/openapi/studio/project/interactive-preview/get-status",
       ),
     ).toBe(true)
   })
 
   it("creates a preview when --preview-id is omitted", async () => {
     await run([
-      "interactive",
-      "preview",
+      "studio",
+      "project",
+      "interactive-preview",
       "upload",
       "--project-dir",
       projectDir,
@@ -185,12 +187,12 @@ describe("interactive preview commands", () => {
     ])
 
     const start = received.find(
-      (item) => item.path === "/openapi/interactive-preview/start-upload",
+      (item) => item.path === "/openapi/studio/project/interactive-preview/start-upload",
     )
     expect(start?.body).not.toHaveProperty("previewId")
 
     const complete = received.find(
-      (item) => item.path === "/openapi/interactive-preview/complete-upload",
+      (item) => item.path === "/openapi/studio/project/interactive-preview/complete-upload",
     )
     expect(complete?.body).toEqual({
       previewId: 222222222222222,
@@ -199,15 +201,16 @@ describe("interactive preview commands", () => {
 
   it("gets preview upload status", async () => {
     await run([
-      "interactive",
-      "preview",
+      "studio",
+      "project",
+      "interactive-preview",
       "status",
       "--preview-id",
       "111111111111111",
       "--json",
     ])
     const status = received.find(
-      (item) => item.path === "/openapi/interactive-preview/get-status",
+      (item) => item.path === "/openapi/studio/project/interactive-preview/get-status",
     )
     expect(status?.body).toEqual({
       previewId: 111111111111111,
