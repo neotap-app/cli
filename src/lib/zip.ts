@@ -8,6 +8,8 @@ async function walk(root: string, current: string, files: string[]): Promise<voi
   const entries = await readdir(current, { withFileTypes: true })
   for (const entry of entries) {
     const fullPath = path.join(current, entry.name)
+    // 线上校验拒绝隐藏文件；.gitignore / .gitattributes / .DS_Store 等不进发布包。
+    if (entry.name.startsWith(".")) continue
     if (entry.isSymbolicLink()) continue
     if (entry.isDirectory()) {
       await walk(root, fullPath, files)
